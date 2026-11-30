@@ -526,9 +526,13 @@ async function ljkAsk(file,prompt){
   outer:for(let round=0;round<3;round++){
     for(const model of LJK_MODELS){
       let r;
-      try{r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':key},body});}
-      catch(e){lastErr=new Error('Tidak ada koneksi internet.');break outer;}
-      d=await r.json().catch(()=>({}));
+      const pg=$('ljkProg');if(pg)pg.textContent='Mengirim ke '+model+' (putaran '+(round+1)+'/3)…';
+      const ac=new AbortController();const tm=setTimeout(()=>ac.abort(),30000);
+      try{r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':key},body,signal:ac.signal});
+        d=await r.json().catch(()=>({}));}
+      catch(e){clearTimeout(tm);lastErr=new Error(e.name==='AbortError'?'Gemini tidak menjawab dalam 30 detik.':'Tidak ada koneksi internet atau diblokir jaringan.');
+        if(e.name!=='AbortError')break outer;continue;}
+      clearTimeout(tm);
       if(r.ok){lastErr=null;break outer;}
       lastErr=new Error(d.error?.message||('HTTP '+r.status));
       if([400,401,403].includes(r.status))break outer; /* kunci/permintaan salah: jangan diulang */
@@ -536,7 +540,7 @@ async function ljkAsk(file,prompt){
     }
     if(round<2){const p=$('ljkProg');if(p)p.textContent='Server Gemini sibuk, mencoba lagi…';await wait(4000*(round+1));}
   }
-  if(lastErr)throw new Error(/demand|overload|unavailable|quota|rate|429|503/i.test(lastErr.message)?'Server Gemini sedang sibuk atau jatah gratis habis. Tunggu 1–2 menit lalu klik Koreksi sekarang lagi. ('+lastErr.message+')':lastErr.message);
+  if(lastErr)throw new Error(/demand|overload|unavailable|quota|rate|429|503|tidak menjawab/i.test(lastErr.message)?'Server Gemini sedang sibuk atau jatah gratis habis. Tunggu 1–2 menit lalu klik Koreksi sekarang lagi. ('+lastErr.message+')':lastErr.message);
   const t=(d.candidates?.[0]?.content?.parts||[]).map(c=>c.text||'').join('');
   const m=t.match(/\{[\s\S]*\}/);if(!m)throw new Error('Balasan AI tidak berformat JSON.');
   return JSON.parse(m[0]);
