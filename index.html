@@ -100,7 +100,7 @@ thead .sticky-n{background:#ECECEF;z-index:3}
 </section>
 
 <section id="p-nilai"><h1 class="pg">Input &amp; Olah Nilai</h1><p class="sub">Isi nilai 0–100. Nilai akhir dan deskripsi terisi otomatis; deskripsi tetap bisa diubah.</p>
-  <div class="box"><div class="d-flex flex-wrap gap-2 align-items-center mb-3"><button class="btn btn-outline-secondary" id="btnRegen">Buat ulang semua deskripsi</button><button class="btn btn-red" id="btnSaveNilai">Simpan nilai</button><span class="text-muted small" id="bwInfo"></span></div><div id="nilaiBox"></div></div>
+  <div class="box"><div class="d-flex flex-wrap gap-2 align-items-center mb-3"><button class="btn btn-outline-secondary" id="btnRegen">Buat ulang semua deskripsi</button><button class="btn btn-red" id="btnSaveNilai">Simpan nilai</button><button class="btn btn-outline-secondary" id="btnTplNilai">Unduh templat Excel</button><button class="btn btn-outline-secondary" id="btnUpNilai">Unggah nilai (Excel)</button><input type="file" id="fileNilai" accept=".xlsx,.xls,.csv" style="display:none"><span class="text-muted small" id="bwInfo"></span></div><div id="nilaiBox"></div></div>
 </section>
 
 <section id="p-rekap"><h1 class="pg">Rekap Siap E-Rapor</h1><p class="sub">Salin tabel lalu tempel ke template Excel E-Rapor, atau unduh CSV.</p>
@@ -108,7 +108,7 @@ thead .sticky-n{background:#ECECEF;z-index:3}
   <div class="form-check ms-2"><input class="form-check-input" type="checkbox" id="chkHead"><label class="form-check-label" for="chkHead">Sertakan judul kolom</label></div></div>
   <div class="tw"><table class="table table-sm align-middle"><thead><tr><th>No Absen</th><th>Nama Murid</th><th>Nilai Akhir</th><th>Capaian Tertinggi</th><th>Capaian Terendah</th></tr></thead><tbody id="rkBody"></tbody></table></div></div>
 </section>
-<footer class="foot">Daftar Nilai PJOK SD · Abri – Guru – PJOK<br>Hak Cipta &copy; <b>I Wayan Abriana Karya, S.Pd.</b></footer>
+<footer class="foot">Hak Cipta &copy; <b>I Wayan Abriana Karya, S.Pd.</b></footer>
 </main>
 </div>
 <div class="login-copy">Hak Cipta &copy; <b>I Wayan Abriana Karya, S.Pd.</b></div>
@@ -117,6 +117,7 @@ thead .sticky-n{background:#ECECEF;z-index:3}
 <div id="toast"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
 /* ====== ISI DUA BARIS INI DARI SUPABASE (Project Settings > API) ====== */
@@ -393,6 +394,73 @@ $('btnSaveNilai').onclick=()=>run(async()=>{
   await q(sb.from('nilai').upsert(S.rows.map(r=>({user_id:S.user.id,siswa_id:r.siswa_id,kelas:S.kelas,tahun_ajaran:S.prof.tahun_ajaran,semester:S.prof.semester,formatif:r.formatif,sumatif:r.sumatif,sas:r.sas===''?null:r.sas,high:r.high,low:r.low,updated_at:new Date().toISOString()})),{onConflict:'siswa_id,tahun_ajaran,semester'}));
   toast('Nilai tersimpan ke Supabase.');
 });
+
+/* ---------- Templat & unggah nilai (Excel) ---------- */
+$('btnTplNilai').onclick=()=>run(async()=>{
+  if(typeof XLSX==='undefined')throw new Error('Pustaka Excel belum termuat. Periksa internet lalu muat ulang.');
+  if(!S.rows.length)throw new Error('Belum ada murid/TP. Isi dulu Data Murid dan Tujuan Pembelajaran.');
+  const head=['No Absen','Nama Murid'];
+  S.tp.forEach(t=>{head.push(t.kode+' F');head.push(t.kode+' S');});head.push('SAS');
+  const data=[head].concat(S.rows.map((r,i)=>{
+    const a=[r.nis||i+1,r.nama];
+    S.tp.forEach(t=>{a.push(r.formatif[t.kode]??'');a.push(r.sumatif[t.kode]??'');});
+    a.push(r.sas??'');return a;}));
+  const ws=XLSX.utils.aoa_to_sheet(data);
+  ws['!cols']=[{wch:10},{wch:32}].concat(head.slice(2).map(()=>({wch:8})));
+  const info=XLSX.utils.aoa_to_sheet([
+    ['Petunjuk pengisian'],
+    ['1. Isi nilai 0-100 pada kolom F (formatif), S (sumatif) tiap TP, dan SAS.'],
+    ['2. Jangan ubah judul kolom dan jangan ubah nama murid (dipakai untuk mencocokkan data).'],
+    ['3. Kosongkan sel jika belum ada nilai.'],
+    ['4. Simpan file, lalu unggah lewat tombol "Unggah nilai (Excel)" di menu Input & Olah Nilai, dan klik "Simpan nilai".']]);
+  info['!cols']=[{wch:100}];
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Nilai');XLSX.utils.book_append_sheet(wb,info,'Petunjuk');
+  XLSX.writeFile(wb,`Templat_Nilai_PJOK_Kelas_${S.kelas}.xlsx`);
+});
+$('btnUpNilai').onclick=()=>$('fileNilai').click();
+$('fileNilai').onchange=e=>{const f=e.target.files[0];e.target.value='';if(!f)return;run(()=>importNilaiXlsx(f));};
+async function importNilaiXlsx(file){
+  if(typeof XLSX==='undefined')throw new Error('Pustaka Excel belum termuat. Muat ulang halaman.');
+  if(!S.rows.length)throw new Error('Belum ada murid/TP di kelas ini.');
+  let wb;try{wb=XLSX.read(await file.arrayBuffer(),{type:'array'});}catch(e){throw new Error('File tidak dapat dibaca. Gunakan file .xlsx dari templat.');}
+  const ws=wb.Sheets[wb.SheetNames[0]];
+  const aoa=XLSX.utils.sheet_to_json(ws,{header:1,defval:''});
+  if(aoa.length<2)throw new Error('File kosong.');
+  const norm=x=>String(x??'').toLowerCase().replace(/\s+/g,' ').trim();
+  const hdr=aoa[0].map(h=>norm(h).replace(/\s+/g,''));
+  const iNama=hdr.findIndex(h=>h==='namamurid'||h==='nama');
+  const iNis=hdr.findIndex(h=>h==='noabsen'||h==='nis'||h==='nisn');
+  if(iNama<0&&iNis<0)throw new Error('Kolom "Nama Murid" tidak ditemukan. Gunakan templat dari aplikasi.');
+  const col={};
+  S.tp.forEach(t=>{const k=norm(t.kode).replace(/\s+/g,'');col[t.kode]={f:hdr.indexOf(k+'f'),s:hdr.indexOf(k+'s')};});
+  const iSas=hdr.indexOf('sas');
+  const byName={};S.rows.forEach(r=>byName[norm(r.nama)]=r);
+  const byNis={};S.rows.forEach(r=>{if(r.nis!==undefined&&r.nis!==null&&r.nis!=='')byNis[norm(r.nis)]=r;});
+  const val=v=>{if(v===''||v===null||v===undefined)return null;const n=Number(String(v).replace(',','.'));return isNaN(n)?undefined:clamp(n);};
+  let ok=0,miss=[],bad=0;
+  aoa.slice(1).forEach(row=>{
+    if(!row.some(c=>c!==''))return;
+    const nm=iNama>=0?norm(row[iNama]):'';
+    let r=(nm&&byName[nm])||(iNis>=0&&byNis[norm(row[iNis])])||null;
+    if(!r){miss.push(row[iNama>=0?iNama:iNis]);return;}
+    S.tp.forEach(t=>{
+      [['f',r.formatif],['s',r.sumatif]].forEach(([k,o])=>{
+        const ci=col[t.kode][k];if(ci<0)return;
+        const v=val(row[ci]);
+        if(v===undefined){bad++;return;}
+        if(v===null)delete o[t.kode];else o[t.kode]=v;
+      });
+    });
+    if(iSas>=0){const v=val(row[iSas]);if(v===undefined)bad++;else r.sas=v===null?'':v;}
+    const c=hitung(r);r.akhir=c.akhir;if(!r.manual){r.high=c.high;r.low=c.low;}
+    ok++;
+  });
+  renderNilai();
+  let msg=`${ok} murid terisi dari Excel. Klik "Simpan nilai" untuk menyimpan.`;
+  if(miss.length)msg+=` ${miss.length} baris tidak cocok: ${miss.slice(0,3).join(', ')}${miss.length>3?'…':''}.`;
+  if(bad)msg+=` ${bad} sel bukan angka diabaikan.`;
+  toast(msg,!ok);
+}
 
 /* ---------- Rekap ---------- */
 const HEAD=['No Absen','Nama Murid','Nilai Akhir','Deskripsi Capaian Tertinggi','Deskripsi Capaian Terendah'];
