@@ -100,7 +100,34 @@ thead .sticky-n{background:#ECECEF;z-index:3}
 </section>
 
 <section id="p-nilai"><h1 class="pg">Input &amp; Olah Nilai</h1><p class="sub">Isi nilai 0–100. Nilai akhir dan deskripsi terisi otomatis; deskripsi tetap bisa diubah.</p>
-  <div class="box"><div class="d-flex flex-wrap gap-2 align-items-center mb-3"><button class="btn btn-outline-secondary" id="btnRegen">Buat ulang semua deskripsi</button><button class="btn btn-red" id="btnSaveNilai">Simpan nilai</button><button class="btn btn-outline-secondary" id="btnTplNilai">Unduh templat Excel</button><button class="btn btn-outline-secondary" id="btnUpNilai">Unggah nilai (Excel)</button><input type="file" id="fileNilai" accept=".xlsx,.xls,.csv" style="display:none"><span class="text-muted small" id="bwInfo"></span></div><div id="nilaiBox"></div></div>
+  <div class="box mb-3" id="ljkPanel" style="display:none">
+  <h5 class="mb-1">Koreksi otomatis lembar jawaban (foto)</h5>
+  <p class="small text-muted">Khusus soal pilihan ganda A–E. Urutan: (1) isi kunci jawaban, (2) pilih kolom nilai tujuan, (3) unggah foto lembar jawaban siswa, (4) terapkan ke tabel nilai.</p>
+  <div class="row g-3">
+    <div class="col-lg-6"><label class="form-label fw-bold">Kunci API Anthropic <span class="fw-normal small text-muted">(tersimpan hanya di browser ini)</span></label>
+      <input type="password" class="form-control" id="ljkApi" placeholder="sk-ant-..." autocomplete="off"></div>
+    <div class="col-lg-6"><label class="form-label fw-bold">Simpan nilai ke kolom</label>
+      <select class="form-select" id="ljkTarget"></select></div>
+  </div>
+  <hr>
+  <h6>1. Kunci jawaban <span class="small text-muted fw-normal" id="ljkKeyInfo"></span></h6>
+  <div class="row g-2">
+    <div class="col-lg-7"><textarea class="form-control" id="ljkKeyTxt" rows="3" placeholder="Ketik/tempel kunci: ABCDEABCDE... atau 1.A 2.B 3.C ..."></textarea></div>
+    <div class="col-lg-5 d-flex flex-column gap-2">
+      <input type="file" class="form-control" id="ljkKeyFile" accept="image/*">
+      <button class="btn btn-outline-secondary" id="ljkKeyRead">Baca kunci dari foto</button>
+      <button class="btn btn-red" id="ljkKeySave">Simpan kunci</button></div>
+  </div>
+  <hr>
+  <h6>2. Foto lembar jawaban siswa</h6>
+  <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+    <input type="file" class="form-control" id="ljkFiles" accept="image/*" multiple style="max-width:420px">
+    <button class="btn btn-red" id="ljkGo">Koreksi sekarang</button>
+    <span class="small text-muted" id="ljkProg"></span></div>
+  <div id="ljkRes"></div>
+  <div class="mt-2" id="ljkApplyBox" style="display:none"><button class="btn btn-red" id="ljkApply">Terapkan ke tabel nilai</button> <span class="small text-muted">Setelah itu klik "Simpan nilai".</span></div>
+</div>
+<div class="box"><div class="d-flex flex-wrap gap-2 align-items-center mb-3"><button class="btn btn-outline-secondary" id="btnRegen">Buat ulang semua deskripsi</button><button class="btn btn-red" id="btnSaveNilai">Simpan nilai</button><button class="btn btn-outline-secondary" id="btnTplNilai">Unduh templat Excel</button><button class="btn btn-outline-secondary" id="btnUpNilai">Unggah nilai (Excel)</button><button class="btn btn-outline-secondary" id="btnLJK">Koreksi foto lembar jawaban</button><input type="file" id="fileNilai" accept=".xlsx,.xls,.csv" style="display:none"><span class="text-muted small" id="bwInfo"></span></div><div id="nilaiBox"></div></div>
 </section>
 
 <section id="p-rekap"><h1 class="pg">Rekap Siap E-Rapor</h1><p class="sub">Salin tabel lalu tempel ke template Excel E-Rapor, atau unduh CSV.</p>
@@ -461,6 +488,101 @@ async function importNilaiXlsx(file){
   if(bad)msg+=` ${bad} sel bukan angka diabaikan.`;
   toast(msg,!ok);
 }
+
+/* ---------- Koreksi foto lembar jawaban (LJK) ---------- */
+const LJK_MODEL='claude-sonnet-5-5';
+const LJK={res:[]};
+const ljkKeyName=()=>'ljk_kunci_kelas_'+S.kelas;
+function parseKey(t){
+  t=String(t||'');const m=[...t.matchAll(/(\d+)\s*[.\-:)=]?\s*([A-Ea-e])(?![A-Za-z])/g)];
+  if(m.length>=2){const a=[];m.forEach(x=>a[+x[1]-1]=x[2].toUpperCase());return Array.from(a,v=>v||'');}
+  return t.replace(/[^A-Ea-e]/g,'').toUpperCase().split('');
+}
+function ljkKey(){return parseKey($('ljkKeyTxt').value);}
+function ljkShowKeyInfo(){const k=ljkKey();$('ljkKeyInfo').textContent=k.length?`— ${k.length} soal terbaca`:'';}
+function ljkFillTargets(){
+  const o=[];S.tp.forEach(t=>{o.push(`<option value="f|${esc(t.kode)}">${esc(t.kode)} – Formatif (F)</option>`);o.push(`<option value="s|${esc(t.kode)}">${esc(t.kode)} – Sumatif (S)</option>`);});
+  o.push('<option value="sas|">SAS</option>');
+  const cur=$('ljkTarget').value;$('ljkTarget').innerHTML=o.join('');if(cur)$('ljkTarget').value=cur;
+}
+function ljkLoadKey(){let v='';try{v=localStorage.getItem(ljkKeyName())||'';}catch(e){}$('ljkKeyTxt').value=v;ljkShowKeyInfo();}
+$('btnLJK').onclick=()=>{const p=$('ljkPanel');const show=p.style.display==='none';p.style.display=show?'block':'none';
+  if(show){try{$('ljkApi').value=localStorage.getItem('ljk_api')||'';}catch(e){}ljkFillTargets();ljkLoadKey();}};
+$('ljkApi').onchange=()=>{try{localStorage.setItem('ljk_api',$('ljkApi').value.trim());}catch(e){}};
+$('ljkKeyTxt').oninput=ljkShowKeyInfo;
+$('ljkKeySave').onclick=()=>{const k=ljkKey();if(!k.length)return toast('Kunci jawaban masih kosong.',true);
+  try{localStorage.setItem(ljkKeyName(),$('ljkKeyTxt').value);}catch(e){}toast(`Kunci jawaban Kelas ${S.kelas} tersimpan (${k.length} soal).`);};
+
+function ljkResize(file){return new Promise((res,rej)=>{const img=new Image();const u=URL.createObjectURL(file);
+  img.onload=()=>{const M=1800,r=Math.min(1,M/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*r);c.height=Math.round(img.height*r);
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c.toDataURL('image/jpeg',0.88).split(',')[1]);};
+  img.onerror=()=>{URL.revokeObjectURL(u);rej(new Error('Foto tidak dapat dibuka: '+file.name));};img.src=u;});}
+async function ljkAsk(file,prompt){
+  const key=$('ljkApi').value.trim();if(!key)throw new Error('Isi dulu kunci API Anthropic.');
+  const b64=await ljkResize(file);
+  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+    body:JSON.stringify({model:LJK_MODEL,max_tokens:2000,messages:[{role:'user',content:[{type:'image',source:{type:'base64',media_type:'image/jpeg',data:b64}},{type:'text',text:prompt}]}]})});
+  const d=await r.json();if(!r.ok)throw new Error(d.error?.message||('HTTP '+r.status));
+  const t=(d.content||[]).map(c=>c.text||'').join('');const m=t.match(/\{[\s\S]*\}/);if(!m)throw new Error('Balasan AI tidak berformat JSON.');
+  return JSON.parse(m[0]);
+}
+$('ljkKeyRead').onclick=()=>run(async()=>{
+  const f=$('ljkKeyFile').files[0];if(!f)throw new Error('Pilih foto kunci jawaban dulu.');
+  const d=await ljkAsk(f,'Ini foto kunci jawaban soal pilihan ganda (pilihan A-E). Baca jawaban benar untuk setiap nomor. Balas HANYA JSON: {"jawaban":{"1":"A","2":"C",...}}. Jika ada nomor yang tidak terbaca isi "".');
+  const ja=d.jawaban||{};const n=Math.max(0,...Object.keys(ja).map(Number));const out=[];
+  for(let i=1;i<=n;i++)out.push(String(ja[i]||'').toUpperCase().slice(0,1)||'?');
+  $('ljkKeyTxt').value=out.map((v,i)=>`${i+1}.${v}`).join(' ');ljkShowKeyInfo();
+  toast(`Kunci terbaca ${n} soal. Periksa lalu klik "Simpan kunci".${out.includes('?')?' Ada nomor bertanda ? yang perlu diisi manual.':''}`);
+});
+
+const ljkNorm=x=>String(x||'').toLowerCase().replace(/[^a-z\s]/g,' ').replace(/\s+/g,' ').trim();
+function ljkMatch(nama){
+  const n=ljkNorm(nama);if(!n)return -1;let best=-1,sc=0;const tk=n.split(' ');
+  S.rows.forEach((r,i)=>{const m=ljkNorm(r.nama);if(m===n){best=i;sc=99;return;}
+    const mt=m.split(' ');const hit=tk.filter(t=>t.length>1&&mt.includes(t)).length/Math.max(tk.length,mt.length);if(hit>sc&&hit>=0.5){sc=hit;best=i;}});
+  return best;
+}
+function ljkGrade(res,key){
+  let b=0,blank=0;const det=key.map((k,i)=>{const a=(res.jawaban[i+1]||'').toString().toUpperCase().slice(0,1);if(!a)blank++;const ok=a&&a===k;if(ok)b++;return{a,k,ok};});
+  res.det=det;res.benar=b;res.blank=blank;res.nilai=key.length?Math.round(b/key.length*100):0;
+}
+function ljkRender(){
+  if(!LJK.res.length){$('ljkRes').innerHTML='';$('ljkApplyBox').style.display='none';return;}
+  const opt=i=>`<option value="-1">— pilih murid —</option>`+S.rows.map((r,j)=>`<option value="${j}"${j===i?' selected':''}>${esc(r.nama)}</option>`).join('');
+  $('ljkRes').innerHTML=`<div class="tw"><table class="table table-sm align-middle"><thead><tr><th>Foto</th><th>Nama terbaca</th><th>Murid</th><th>Benar</th><th>Nilai</th><th>Detail (jawaban siswa)</th></tr></thead><tbody>`+
+  LJK.res.map((r,i)=>`<tr data-i="${i}"><td><img src="${r.thumb}" style="height:56px;border-radius:4px"></td>`+
+   (r.err?`<td colspan="5" class="text-danger">${esc(r.err)}</td>`:
+   `<td>${esc(r.nama||'-')}</td><td><select class="form-select form-select-sm ljk-sel" style="min-width:180px">${opt(r.idx)}</select></td><td>${r.benar}/${r.det.length}${r.blank?` <span class="small text-muted">(${r.blank} kosong/tidak terbaca)</span>`:''}</td>`+
+   `<td><input type="number" min="0" max="100" class="form-control sc ljk-nil" value="${r.nilai}"></td>`+
+   `<td class="small">${r.det.map((d,k)=>d.ok?'':`<span class="text-danger">${k+1}:${d.a||'–'}≠${d.k}</span>`).filter(Boolean).join(' ')||'<span class="text-success">Semua benar</span>'}</td>`)+`</tr>`).join('')+`</tbody></table></div>`;
+  $('ljkApplyBox').style.display='block';
+}
+$('ljkRes').addEventListener('change',e=>{const tr=e.target.closest('tr');if(!tr)return;const r=LJK.res[tr.dataset.i];
+  if(e.target.classList.contains('ljk-sel'))r.idx=+e.target.value;
+  if(e.target.classList.contains('ljk-nil'))r.nilai=clamp(e.target.value);});
+$('ljkGo').onclick=()=>run(async()=>{
+  const key=ljkKey();if(!key.length)throw new Error('Isi dan simpan kunci jawaban dulu.');
+  if(!S.rows.length)throw new Error('Belum ada murid/TP di kelas ini.');
+  const files=Array.from($('ljkFiles').files);if(!files.length)throw new Error('Pilih foto lembar jawaban dulu.');
+  LJK.res=[];let n=0;
+  for(const f of files){
+    n++;$('ljkProg').textContent=`Mengoreksi ${n}/${files.length}…`;
+    const item={thumb:URL.createObjectURL(f)};
+    try{
+      const d=await ljkAsk(f,`Ini foto lembar jawaban siswa untuk ${key.length} soal pilihan ganda (A-E). Baca nama siswa dan jawaban yang dipilih untuk tiap nomor. Jika kosong, tidak jelas, atau dijawab ganda, isi "". Balas HANYA JSON: {"nama":"...","jawaban":{"1":"A","2":"C",...}}.`);
+      item.nama=d.nama||'';item.jawaban=d.jawaban||{};item.idx=ljkMatch(item.nama);ljkGrade(item,key);
+    }catch(e){item.err='Gagal: '+(e.message||e);}
+    LJK.res.push(item);ljkRender();
+  }
+  $('ljkProg').textContent='Selesai. Periksa hasil lalu klik "Terapkan ke tabel nilai".';
+});
+$('ljkApply').onclick=()=>{
+  ljkFillTargets();const [kind,kode]=$('ljkTarget').value.split('|');let ok=0,skip=0;
+  LJK.res.forEach(x=>{if(x.err)return;const r=S.rows[x.idx];if(!r){skip++;return;}
+    if(kind==='sas')r.sas=x.nilai;else if(kind==='f')r.formatif[kode]=x.nilai;else r.sumatif[kode]=x.nilai;
+    const c=hitung(r);r.akhir=c.akhir;if(!r.manual){r.high=c.high;r.low=c.low;}ok++;});
+  renderNilai();toast(`${ok} nilai diterapkan.${skip?` ${skip} foto belum dipilih muridnya.`:''} Klik "Simpan nilai" untuk menyimpan.`,!ok);
+};
 
 /* ---------- Rekap ---------- */
 const HEAD=['No Absen','Nama Murid','Nilai Akhir','Deskripsi Capaian Tertinggi','Deskripsi Capaian Terendah'];
