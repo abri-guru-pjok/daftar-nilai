@@ -490,7 +490,7 @@ async function importNilaiXlsx(file){
 }
 
 /* ---------- Koreksi foto lembar jawaban (LJK) ---------- */
-const LJK_MODELS=['gemini-2.5-flash','gemini-flash-latest','gemini-2.5-flash-lite'];
+const LJK_MODELS=['gemini-3.5-flash','gemini-3.5-flash-lite','gemini-flash-latest'];
 const LJK={res:[]};
 const ljkKeyName=()=>'ljk_kunci_kelas_'+S.kelas;
 function parseKey(t){
@@ -527,15 +527,15 @@ async function ljkAsk(file,prompt){
     for(const model of LJK_MODELS){
       let r;
       const pg=$('ljkProg');if(pg)pg.textContent='Mengirim ke '+model+' (putaran '+(round+1)+'/2)…';
-      const ac=new AbortController();const tm=setTimeout(()=>ac.abort(),20000);
+      const ac=new AbortController();const tm=setTimeout(()=>ac.abort(),35000);
       try{r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':key},body:mkBody(model),signal:ac.signal});
         d=await r.json().catch(()=>({}));}
-      catch(e){clearTimeout(tm);lastErr=new Error(e.name==='AbortError'?'Gemini tidak menjawab dalam 20 detik.':'Tidak ada koneksi internet atau diblokir jaringan.');
+      catch(e){clearTimeout(tm);lastErr=new Error(e.name==='AbortError'?'Gemini tidak menjawab dalam 35 detik.':'Tidak ada koneksi internet atau diblokir jaringan.');
         if(e.name!=='AbortError')break outer;continue;}
       clearTimeout(tm);
       if(r.ok){lastErr=null;break outer;}
       lastErr=new Error(d.error?.message||('HTTP '+r.status));
-      if([400,401,403].includes(r.status))break outer; /* kunci/permintaan salah: jangan diulang */
+      if([401,403].includes(r.status)||(r.status===400&&!/model/i.test(lastErr.message)))break outer; /* kunci/permintaan salah: jangan diulang */
       /* 404/429/500/503: coba model berikutnya */
     }
     if(round<1){const p=$('ljkProg');if(p)p.textContent='Server Gemini sibuk, mencoba lagi…';await wait(3000);}
