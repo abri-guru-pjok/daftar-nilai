@@ -104,8 +104,8 @@ thead .sticky-n{background:#ECECEF;z-index:3}
   <h5 class="mb-1">Koreksi otomatis lembar jawaban (foto)</h5>
   <p class="small text-muted">Khusus soal pilihan ganda A–E. Urutan: (1) isi kunci jawaban, (2) pilih kolom nilai tujuan, (3) unggah foto lembar jawaban siswa, (4) terapkan ke tabel nilai.</p>
   <div class="row g-3">
-    <div class="col-lg-6"><label class="form-label fw-bold">Kunci API Anthropic <span class="fw-normal small text-muted">(tersimpan hanya di browser ini)</span></label>
-      <input type="password" class="form-control" id="ljkApi" placeholder="sk-ant-..." autocomplete="off"></div>
+    <div class="col-lg-6"><label class="form-label fw-bold">Kunci API Gemini (gratis) <span class="fw-normal small text-muted">(tersimpan hanya di browser ini; dapatkan di aistudio.google.com/apikey)</span></label>
+      <input type="password" class="form-control" id="ljkApi" placeholder="AIza..." autocomplete="off"></div>
     <div class="col-lg-6"><label class="form-label fw-bold">Simpan nilai ke kolom</label>
       <select class="form-select" id="ljkTarget"></select></div>
   </div>
@@ -490,7 +490,7 @@ async function importNilaiXlsx(file){
 }
 
 /* ---------- Koreksi foto lembar jawaban (LJK) ---------- */
-const LJK_MODEL='claude-sonnet-5-5';
+const LJK_MODELS=['gemini-2.5-flash','gemini-flash-latest'];
 const LJK={res:[]};
 const ljkKeyName=()=>'ljk_kunci_kelas_'+S.kelas;
 function parseKey(t){
@@ -507,8 +507,8 @@ function ljkFillTargets(){
 }
 function ljkLoadKey(){let v='';try{v=localStorage.getItem(ljkKeyName())||'';}catch(e){}$('ljkKeyTxt').value=v;ljkShowKeyInfo();}
 $('btnLJK').onclick=()=>{const p=$('ljkPanel');const show=p.style.display==='none';p.style.display=show?'block':'none';
-  if(show){try{$('ljkApi').value=localStorage.getItem('ljk_api')||'';}catch(e){}ljkFillTargets();ljkLoadKey();}};
-$('ljkApi').onchange=()=>{try{localStorage.setItem('ljk_api',$('ljkApi').value.trim());}catch(e){}};
+  if(show){try{$('ljkApi').value=localStorage.getItem('ljk_api_gemini')||'';}catch(e){}ljkFillTargets();ljkLoadKey();}};
+$('ljkApi').onchange=()=>{try{localStorage.setItem('ljk_api_gemini',$('ljkApi').value.trim());}catch(e){}};
 $('ljkKeyTxt').oninput=ljkShowKeyInfo;
 $('ljkKeySave').onclick=()=>{const k=ljkKey();if(!k.length)return toast($('ljkKeyFile').files[0]?'Klik dulu tombol "Baca kunci dari file (Word / foto)" agar isi file terbaca.':'Kunci jawaban masih kosong.',true);
   try{localStorage.setItem(ljkKeyName(),$('ljkKeyTxt').value);}catch(e){}toast(`Kunci jawaban Kelas ${S.kelas} tersimpan (${k.length} soal).`);};
@@ -518,12 +518,20 @@ function ljkResize(file){return new Promise((res,rej)=>{const img=new Image();co
     c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c.toDataURL('image/jpeg',0.88).split(',')[1]);};
   img.onerror=()=>{URL.revokeObjectURL(u);rej(new Error('Foto tidak dapat dibuka: '+file.name));};img.src=u;});}
 async function ljkAsk(file,prompt){
-  const key=$('ljkApi').value.trim();if(!key)throw new Error('Isi dulu kunci API Anthropic.');
+  const key=$('ljkApi').value.trim();if(!key)throw new Error('Isi dulu kunci API Gemini (gratis di aistudio.google.com/apikey).');
   const b64=await ljkResize(file);
-  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-    body:JSON.stringify({model:LJK_MODEL,max_tokens:2000,messages:[{role:'user',content:[{type:'image',source:{type:'base64',media_type:'image/jpeg',data:b64}},{type:'text',text:prompt}]}]})});
-  const d=await r.json();if(!r.ok)throw new Error(d.error?.message||('HTTP '+r.status));
-  const t=(d.content||[]).map(c=>c.text||'').join('');const m=t.match(/\{[\s\S]*\}/);if(!m)throw new Error('Balasan AI tidak berformat JSON.');
+  const body=JSON.stringify({contents:[{parts:[{inline_data:{mime_type:'image/jpeg',data:b64}},{text:prompt}]}],generationConfig:{responseMimeType:'application/json',temperature:0,maxOutputTokens:8000}});
+  let d,lastErr;
+  for(const model of LJK_MODELS){
+    const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':key},body});
+    d=await r.json().catch(()=>({}));
+    if(r.ok){lastErr=null;break;}
+    lastErr=new Error(d.error?.message||('HTTP '+r.status));
+    if(r.status!==404)break; /* model tidak ada -> coba model berikutnya */
+  }
+  if(lastErr)throw new Error(/quota|rate|429/i.test(lastErr.message)?'Jatah gratis Gemini sedang habis. Tunggu beberapa menit lalu coba lagi. ('+lastErr.message+')':lastErr.message);
+  const t=(d.candidates?.[0]?.content?.parts||[]).map(c=>c.text||'').join('');
+  const m=t.match(/\{[\s\S]*\}/);if(!m)throw new Error('Balasan AI tidak berformat JSON.');
   return JSON.parse(m[0]);
 }
 async function ljkKeyFromDocx(file){
