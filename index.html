@@ -510,7 +510,7 @@ $('btnLJK').onclick=()=>{const p=$('ljkPanel');const show=p.style.display==='non
   if(show){try{$('ljkApi').value=localStorage.getItem('ljk_api')||'';}catch(e){}ljkFillTargets();ljkLoadKey();}};
 $('ljkApi').onchange=()=>{try{localStorage.setItem('ljk_api',$('ljkApi').value.trim());}catch(e){}};
 $('ljkKeyTxt').oninput=ljkShowKeyInfo;
-$('ljkKeySave').onclick=()=>{const k=ljkKey();if(!k.length)return toast('Kunci jawaban masih kosong.',true);
+$('ljkKeySave').onclick=()=>{const k=ljkKey();if(!k.length)return toast($('ljkKeyFile').files[0]?'Klik dulu tombol "Baca kunci dari file (Word / foto)" agar isi file terbaca.':'Kunci jawaban masih kosong.',true);
   try{localStorage.setItem(ljkKeyName(),$('ljkKeyTxt').value);}catch(e){}toast(`Kunci jawaban Kelas ${S.kelas} tersimpan (${k.length} soal).`);};
 
 function ljkResize(file){return new Promise((res,rej)=>{const img=new Image();const u=URL.createObjectURL(file);
@@ -542,7 +542,8 @@ async function ljkKeyFromDocx(file){
     });
   });
   if(found>=2)return Array.from(map,v=>v||'?').map((v,i)=>`${i+1}.${v}`).join(' ');
-  const paras=Array.from(doc.getElementsByTagNameNS(WNS,'p')).map(p=>Array.from(p.getElementsByTagNameNS(WNS,'t')).map(t=>t.textContent).join('')).join(' ');
+  const onlyKey=/^(\s*\d+\s*[.\-:)=]?\s*[A-Ea-e]\s*[,;]?)+$/;
+  const paras=Array.from(doc.getElementsByTagNameNS(WNS,'p')).map(p=>Array.from(p.getElementsByTagNameNS(WNS,'t')).map(t=>t.textContent).join('').trim()).filter(t=>onlyKey.test(t)).join(' ');
   const k=parseKey(paras);if(k.length<2)throw new Error('Kunci tidak ditemukan di file Word. Gunakan tabel (No | Kunci) atau tulisan seperti "1. B  2. D".');
   return k.map((v,i)=>`${i+1}.${v||'?'}`).join(' ');
 }
@@ -560,6 +561,7 @@ $('ljkKeyRead').onclick=()=>run(async()=>{
   toast(`Kunci terbaca ${n} soal. Periksa lalu klik "Simpan kunci".${out.includes('?')?' Ada nomor bertanda ? yang perlu diisi manual.':''}`);
 });
 
+$('ljkKeyFile').onchange=()=>{const f=$('ljkKeyFile').files[0];if(f&&/\.docx$/i.test(f.name))$('ljkKeyRead').click();};
 const ljkNorm=x=>String(x||'').toLowerCase().replace(/[^a-z\s]/g,' ').replace(/\s+/g,' ').trim();
 function ljkMatch(nama){
   const n=ljkNorm(nama);if(!n)return -1;let best=-1,sc=0;const tk=n.split(' ');
