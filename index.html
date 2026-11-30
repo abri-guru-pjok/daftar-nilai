@@ -114,8 +114,8 @@ thead .sticky-n{background:#ECECEF;z-index:3}
   <div class="row g-2">
     <div class="col-lg-7"><textarea class="form-control" id="ljkKeyTxt" rows="3" placeholder="Ketik/tempel kunci: ABCDEABCDE... atau 1.A 2.B 3.C ..."></textarea></div>
     <div class="col-lg-5 d-flex flex-column gap-2">
-      <input type="file" class="form-control" id="ljkKeyFile" accept="image/*">
-      <button class="btn btn-outline-secondary" id="ljkKeyRead">Baca kunci dari foto</button>
+      <input type="file" class="form-control" id="ljkKeyFile" accept="image/*,.docx">
+      <button class="btn btn-outline-secondary" id="ljkKeyRead">Baca kunci dari file (Word / foto)</button>
       <button class="btn btn-red" id="ljkKeySave">Simpan kunci</button></div>
   </div>
   <hr>
@@ -526,8 +526,33 @@ async function ljkAsk(file,prompt){
   const t=(d.content||[]).map(c=>c.text||'').join('');const m=t.match(/\{[\s\S]*\}/);if(!m)throw new Error('Balasan AI tidak berformat JSON.');
   return JSON.parse(m[0]);
 }
+async function ljkKeyFromDocx(file){
+  if(typeof JSZip==='undefined')throw new Error('Pustaka Word belum termuat. Muat ulang halaman.');
+  let zip;try{zip=await JSZip.loadAsync(await file.arrayBuffer());}catch(e){throw new Error('File bukan .docx. Di Word pilih Save As > Word Document (.docx).');}
+  const f=zip.file('word/document.xml');if(!f)throw new Error('File bukan dokumen Word (.docx).');
+  const doc=new DOMParser().parseFromString(await f.async('string'),'application/xml');
+  const txt=n=>Array.from(n.getElementsByTagNameNS(WNS,'p')).map(p=>Array.from(p.getElementsByTagNameNS(WNS,'t')).map(t=>t.textContent).join('')).join(' ').replace(/\s+/g,' ').trim();
+  const map=[];let found=0;
+  Array.from(doc.getElementsByTagNameNS(WNS,'tbl')).forEach(tb=>{
+    const rows=Array.from(tb.getElementsByTagNameNS(WNS,'tr')).map(tr=>Array.from(tr.getElementsByTagNameNS(WNS,'tc')).map(txt));
+    rows.forEach((c,i)=>{
+      if(c.length>=2&&/^\d+[.)]?$/.test(c[0])){const a=c.slice(1).find(x=>/^[A-Ea-e]$/.test(x));if(a){map[parseInt(c[0])-1]=a.toUpperCase();found++;}}
+      if(c.length>=2&&c.every(x=>/^\d+$/.test(x))&&rows[i+1]&&rows[i+1].length===c.length&&rows[i+1].every(x=>/^[A-Ea-e]?$/.test(x))){
+        c.forEach((n,j)=>{const a=rows[i+1][j];if(a){map[+n-1]=a.toUpperCase();found++;}});}
+    });
+  });
+  if(found>=2)return Array.from(map,v=>v||'?').map((v,i)=>`${i+1}.${v}`).join(' ');
+  const paras=Array.from(doc.getElementsByTagNameNS(WNS,'p')).map(p=>Array.from(p.getElementsByTagNameNS(WNS,'t')).map(t=>t.textContent).join('')).join(' ');
+  const k=parseKey(paras);if(k.length<2)throw new Error('Kunci tidak ditemukan di file Word. Gunakan tabel (No | Kunci) atau tulisan seperti "1. B  2. D".');
+  return k.map((v,i)=>`${i+1}.${v||'?'}`).join(' ');
+}
 $('ljkKeyRead').onclick=()=>run(async()=>{
-  const f=$('ljkKeyFile').files[0];if(!f)throw new Error('Pilih foto kunci jawaban dulu.');
+  const f=$('ljkKeyFile').files[0];if(!f)throw new Error('Pilih file kunci jawaban dulu (Word .docx atau foto).');
+  if(/\.docx$/i.test(f.name)){
+    $('ljkKeyTxt').value=await ljkKeyFromDocx(f);ljkShowKeyInfo();
+    return toast(`Kunci terbaca ${ljkKey().length} soal dari Word. Periksa lalu klik "Simpan kunci".`);
+  }
+  if(/\.doc$/i.test(f.name))throw new Error('Format .doc lama tidak didukung. Simpan ulang sebagai .docx.');
   const d=await ljkAsk(f,'Ini foto kunci jawaban soal pilihan ganda (pilihan A-E). Baca jawaban benar untuk setiap nomor. Balas HANYA JSON: {"jawaban":{"1":"A","2":"C",...}}. Jika ada nomor yang tidak terbaca isi "".');
   const ja=d.jawaban||{};const n=Math.max(0,...Object.keys(ja).map(Number));const out=[];
   for(let i=1;i<=n;i++)out.push(String(ja[i]||'').toUpperCase().slice(0,1)||'?');
