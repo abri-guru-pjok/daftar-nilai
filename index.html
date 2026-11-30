@@ -490,7 +490,7 @@ async function importNilaiXlsx(file){
 }
 
 /* ---------- Koreksi foto lembar jawaban (LJK) ---------- */
-const LJK_MODELS=['gemini-2.5-flash','gemini-flash-latest'];
+const LJK_MODELS=['gemini-2.5-flash','gemini-flash-latest','gemini-2.5-flash-lite'];
 const LJK={res:[]};
 const ljkKeyName=()=>'ljk_kunci_kelas_'+S.kelas;
 function parseKey(t){
@@ -521,15 +521,22 @@ async function ljkAsk(file,prompt){
   const key=$('ljkApi').value.trim();if(!key)throw new Error('Isi dulu kunci API Gemini (gratis di aistudio.google.com/apikey).');
   const b64=await ljkResize(file);
   const body=JSON.stringify({contents:[{parts:[{inline_data:{mime_type:'image/jpeg',data:b64}},{text:prompt}]}],generationConfig:{responseMimeType:'application/json',temperature:0,maxOutputTokens:8000}});
-  let d,lastErr;
-  for(const model of LJK_MODELS){
-    const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':key},body});
-    d=await r.json().catch(()=>({}));
-    if(r.ok){lastErr=null;break;}
-    lastErr=new Error(d.error?.message||('HTTP '+r.status));
-    if(r.status!==404)break; /* model tidak ada -> coba model berikutnya */
+  let d,lastErr=null;
+  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  outer:for(let round=0;round<3;round++){
+    for(const model of LJK_MODELS){
+      let r;
+      try{r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':key},body});}
+      catch(e){lastErr=new Error('Tidak ada koneksi internet.');break outer;}
+      d=await r.json().catch(()=>({}));
+      if(r.ok){lastErr=null;break outer;}
+      lastErr=new Error(d.error?.message||('HTTP '+r.status));
+      if([400,401,403].includes(r.status))break outer; /* kunci/permintaan salah: jangan diulang */
+      /* 404/429/500/503: coba model berikutnya */
+    }
+    if(round<2){const p=$('ljkProg');if(p)p.textContent='Server Gemini sibuk, mencoba lagi…';await wait(4000*(round+1));}
   }
-  if(lastErr)throw new Error(/quota|rate|429/i.test(lastErr.message)?'Jatah gratis Gemini sedang habis. Tunggu beberapa menit lalu coba lagi. ('+lastErr.message+')':lastErr.message);
+  if(lastErr)throw new Error(/demand|overload|unavailable|quota|rate|429|503/i.test(lastErr.message)?'Server Gemini sedang sibuk atau jatah gratis habis. Tunggu 1–2 menit lalu klik Koreksi sekarang lagi. ('+lastErr.message+')':lastErr.message);
   const t=(d.candidates?.[0]?.content?.parts||[]).map(c=>c.text||'').join('');
   const m=t.match(/\{[\s\S]*\}/);if(!m)throw new Error('Balasan AI tidak berformat JSON.');
   return JSON.parse(m[0]);
